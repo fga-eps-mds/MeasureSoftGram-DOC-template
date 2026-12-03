@@ -42,6 +42,44 @@ As opcionais ligam e desligam em `coleta.yml` (`fontes.zenhub.ativo`, `fontes.gi
 
 Faça o merge do DOC antes do `avisar-doc.yml` nos repositórios: sem o `avisar.yml` aqui, o aviso falha.
 
+## Como funciona
+
+```
+fork do semestre (2027.1-Service)            DOC
+  push na develop → Rodar Testes (Sonar) ──┐
+  release publicada ───────────────────────┤
+                                           ▼
+                   avisar-doc.yml → avisar.yml ── repository_dispatch ──► coleta-evento.yml
+                                                  {repositorio, evento, sha, tag}
+```
+
+O aviso não carrega regra nenhuma: só diz quem mudou, o que aconteceu e em qual commit. Toda a
+coleta fica no DOC, então os repositórios nunca têm versões diferentes da mesma regra.
+
+O `coleta-evento.yml` roda três jobs:
+
+- **commit**: o SonarCloud só guarda a última análise. Se ela for do commit do aviso, grava o
+  JSON; se a `develop` já andou, registra `substituido` e não grava. Avisos repetidos não coletam
+  de novo (`coleta/data/sonar/eventos/<repo>/<sha>.json`). Roda sem fila, para nenhum aviso ser
+  descartado.
+- **painel**: compara a última análise de cada projeto com `coleta/data/sonar/analises.json` e
+  coleta só os que mudaram. Roda em fila única para os snapshots não se sobrescreverem; se a fila
+  descartar um aviso, a execução seguinte pega a mudança.
+- **release**: grava o JSON da release, commita e anexa nos *Assets*.
+
+## Forks do semestre e repositórios centrais
+
+O `avisar-doc.yml` vai para o repositório central junto com o resto do código, no PR da
+`develop` do fork para a `develop` central. Lá o aviso **fica pulado**: a condição
+`startsWith(github.event.repository.name, 'PREFIXO-DO-SEMESTRE')` só é verdadeira nos forks.
+
+- O central é permanente e o DOC é do semestre: o central não deve depender de um DOC que deixa
+  de existir.
+- Mesmo que um aviso do central chegue, o DOC recusa (`Aviso recusado`): só aceita repositórios
+  da lista do `coleta.yml`. Dados do central nunca se misturam com os do semestre.
+- A cada semestre, o `avisar-doc.yml` dos forks novos troca o prefixo e o nome do DOC; o que já
+  está no central continua pulado.
+
 ## Rodar à mão
 
 - *Actions > Coleta por evento > Run workflow*: `acao` = `painel` (com `forcar` para coletar
