@@ -33,9 +33,10 @@ As opcionais ligam e desligam em `coleta.yml` (`fontes.zenhub.ativo`, `fontes.gi
    O GitHub App precisa estar instalado no DOC e nos repositórios do produto com
    *Contents: write*, e as variáveis e secrets liberados para esses repositórios.
 4. **Em cada repositório do produto**, copiar `repos-do-produto/avisar-doc.yml` para
-   `.github/workflows/` e trocar `ORGANIZACAO/REPOSITORIO-DOC` pelo nome deste DOC. O
-   repositório precisa de um workflow `Rodar Testes` que rode o scanner do SonarCloud no push
-   da `develop`.
+   `.github/workflows/` e trocar `ORGANIZACAO/REPOSITORIO-DOC` pelo nome deste DOC e
+   `PREFIXO-DO-SEMESTRE` pelo prefixo dos forks (ex.: `2027.1-`). O prefixo faz o aviso ficar
+   pulado no repositório central quando o arquivo chega lá pelo PR da `develop`. O repositório
+   precisa de um workflow `Rodar Testes` que rode o scanner do SonarCloud no push da `develop`.
 5. Se o DOC for privado: *Settings > Actions > General > Access*, liberar o uso dos workflows
    pelos repositórios da organização.
 
