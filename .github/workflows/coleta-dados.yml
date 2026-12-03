@@ -1,0 +1,107 @@
+name: Coleta de dados do dashboard
+
+on:
+  schedule:
+    - cron: "59 2 * * *"
+  workflow_dispatch:
+    inputs:
+      repositorios:
+        description: "Repositórios do GitHub (todos ou separados por vírgula, ex: Service, Front)"
+        type: string
+        default: "todos"
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency:
+  group: coleta-dados
+  cancel-in-progress: false
+
+jobs:
+  coletar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Preparar o registro de alertas
+        run: echo "ALERTAS_COLETA=$RUNNER_TEMP/alertas.jsonl" >> "$GITHUB_ENV"
+
+      - name: Instalar dependências
+        id: deps
+        run: pip install -r coleta/requirements.txt
+
+      - name: Fontes ligadas em coleta.yml
+        id: fontes
+        working-directory: coleta
+        run: python scripts/fontes.py
+
+      - name: Coletar do Zenhub
+        id: zenhub
+        if: steps.fontes.outputs.zenhub == 'true'
+        continue-on-error: true
+        working-directory: coleta
+        env:
+          ZENHUB_API_KEY: ${{ secrets.ZENHUB_API_KEY }}
+          ZENHUB_WORKSPACE_ID: ${{ steps.fontes.outputs.zenhub_workspace }}
+        run: python scripts/coleta_zenhub.py
+
+      - name: Coletar execuções do GitHub Actions
+        id: github
+        if: steps.fontes.outputs.github == 'true'
+        continue-on-error: true
+        working-directory: coleta
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOS: ${{ inputs.repositorios || 'todos' }}
+        run: python scripts/coleta_github.py --repos "$REPOS"
+
+      - name: Saneamento de snapshots duplicados
+        working-directory: coleta
+        run: python scripts/saneamento_dados.py
+
+      - name: Testes
+        id: testes
+        working-directory: coleta
+        run: python -m unittest discover -s tests -t .
+
+      - name: Separar os dados desta coleta
+        if: failure() && steps.testes.outcome == 'failure'
+        run: |
+          mkdir -p "$RUNNER_TEMP/dados"
+          { git diff -z --name-only --diff-filter=AM -- coleta/data; git ls-files -z -o --exclude-standard coleta/data; } \
+            | xargs -0 -r cp --parents -t "$RUNNER_TEMP/dados"
+
+      - name: Publicar os dados desta coleta
+        if: failure() && steps.testes.outcome == 'failure'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dados-coleta-${{ github.run_id }}
+          path: ${{ runner.temp }}/dados
+          retention-days: 7
+
+      - name: Commitar os dados
+        id: commit
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A coleta/data/zenhub coleta/data/github
+          git add -u coleta/data
+          if git diff --cached --quiet; then exit 0; fi
+          git commit -m "chore(dados): coleta diária"
+          git pull --rebase origin main
+          git push
+
+      - name: Verificar falhas
+        if: always()
+        env:
+          PASSO_DEPS: ${{ steps.deps.outcome }}
+          PASSO_ZENHUB: ${{ steps.zenhub.outcome }}
+          PASSO_GITHUB: ${{ steps.github.outcome }}
+          PASSO_TESTES: ${{ steps.testes.outcome }}
+          PASSO_COMMIT: ${{ steps.commit.outcome }}
+        run: python3 coleta/scripts/alerta_falhas.py
